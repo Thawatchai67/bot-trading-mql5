@@ -1,0 +1,52 @@
+# --- ไฟล์ที่คอมไพล์แล้ว ---
+*.ex5
+*.ex4
+
+# --- ค่าตั้ง/โปรไฟล์ที่อาจมีค่าที่ปรับแต่งไว้หรือข้อมูลบัญชี ---
+*.set
+*.ini
+*.chr
+*.tpl
+Profiles/
+Presets/
+
+# --- ล็อกของ MT5 / MetaEditor ---
+*.log
+logs/
+Logs/
+
+# --- ผลทดสอบย้อนหลัง (รายงานของ Strategy Tester มีเลขบัญชีและชื่อเซิร์ฟเวอร์) ---
+Tester/
+ReportTester*
+*.htm
+*.html
+*.xml
+*.opt
+
+# --- ข้อมูลราคาขนาดใหญ่ ---
+*.csv
+*.hst
+*.hcc
+*.hc
+*.tkc
+*.dat
+*.bin
+Bases/
+history/
+
+# --- ไฟล์ค่าลับ ---
+.env
+*.env
+secrets/
+*secret*
+*credential*
+*password*
+*token*
+
+# --- อื่นๆ ---
+*.zip
+*.7z
+*.rar
+Thumbs.db
+desktop.ini
+.DS_Store
