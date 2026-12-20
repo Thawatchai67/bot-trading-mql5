@@ -49,27 +49,51 @@ Expert Advisor (EA) สำหรับ MetaTrader 5 เขียนด้วย 
 - ไม่เปิดไม้เมื่อ spread สูงกว่าค่าเฉลี่ยมากผิดปกติ หรือแท่งปัจจุบันกว้างผิดปกติเมื่อเทียบ ATR
 - จำกัดช่วงเวลาเทรด หลบ gap วันจันทร์ และไม่เปิดไม้ใหม่ช่วงท้ายวันศุกร์
 
+**6. ตัวกรองสัญญาณด้วย Machine Learning (ทดลอง, ปิดไว้เป็นค่าเริ่มต้น)**
+- หลังสัญญาณตามกฎผ่านแล้ว EA ส่งฟีเจอร์ 11 ตัวจากแท่งที่ปิดแล้วให้โมเดล ONNX ประเมินความน่าจะเป็นที่ราคาจะแตะเป้าก่อนจุดตัดขาดทุน
+- ถ้าความน่าจะเป็นต่ำกว่าเกณฑ์ที่ตั้งไว้ EA จะข้ามสัญญาณนั้น
+- เทรนโมเดลด้วย Python (scikit-learn) แล้วแปลงเป็น ONNX รายละเอียดอยู่ใน [ml/README.md](ml/README.md)
+
 ## เทคโนโลยี
 
 - **ภาษา:** MQL5
 - **แพลตฟอร์ม:** MetaTrader 5
-- **ไลบรารี:** `Trade\Trade.mqh` (คลาส `CTrade` ของ MT5) และ Economic Calendar API ในตัว MT5
+- **ไลบรารี MQL5:** `Trade\Trade.mqh` (คลาส `CTrade`), Economic Calendar API และ ONNX runtime ในตัว MT5
+- **ML (ทดลอง):** Python, NumPy, pandas, scikit-learn, skl2onnx, onnxruntime
+- **การทดสอบ:** pytest, GitHub Actions และสคริปต์ parity test ใน MT5
 
 ## โครงสร้างไฟล์
 
 ```
 bot-trading-mql5/
-├── SmartRecoveryEA.mq5   # ซอร์สโค้ดของ EA ทั้งหมด (ไฟล์เดียว)
+├── MQL5/                          # โครงสร้างเดียวกับโฟลเดอร์ MQL5 ของ MT5
+│   ├── Experts/SmartRecoveryEA.mq5    # ตัว EA
+│   ├── Include/SREA/MLFeatures.mqh    # คำนวณฟีเจอร์ ML (ต้องตรงกับฝั่ง Python)
+│   └── Scripts/
+│       ├── ExportHistory.mq5          # ส่งออกข้อมูลราคาเป็น CSV สำหรับเทรนโมเดล
+│       └── MLParityTest.mq5           # ตรวจว่า MQL5 คำนวณตรงกับ Python
+├── ml/                            # pipeline เทรนตัวกรอง ML (Python)
+│   ├── srea_ml/                       # features, labeling, dataset, model
+│   ├── tests/                         # pytest + fixture กลาง
+│   ├── train.py                       # เทรนและส่งออก ONNX + รายงาน
+│   └── make_fixture.py
+├── docs/
+│   ├── backtest-guide.md              # วิธีทดสอบย้อนหลังและเผยแพร่ผล
+│   └── test-plan.md                   # แผนการทดสอบ
+├── .github/workflows/ml-tests.yml # รัน pytest อัตโนมัติ
 ├── README.md
-├── LICENSE               # MIT License
-└── .gitignore            # กันไฟล์คอมไพล์ ค่าตั้ง ล็อก ผลทดสอบ และข้อมูลราคา
+├── LICENSE                        # MIT License
+└── .gitignore                     # กันไฟล์คอมไพล์ ค่าตั้ง ล็อก รายงานผลทดสอบ และข้อมูลราคา
 ```
 
 ## วิธีติดตั้งและรันใน MT5
 
 1. ติดตั้ง MetaTrader 5 ซึ่งมี MetaEditor มาในตัว
-2. ใน MT5 ไปที่ **File → Open Data Folder → MQL5 → Experts** แล้ววางไฟล์ `SmartRecoveryEA.mq5`
-3. กด **F4** เพื่อเปิด MetaEditor เปิดไฟล์ แล้วกด **Compile (F7)** ต้องได้ `0 errors`
+2. ใน MT5 ไปที่ **File → Open Data Folder** แล้วคัดลอกไฟล์จากโฟลเดอร์ `MQL5/` ของรีโปไปไว้ในตำแหน่งเดียวกัน:
+   - `MQL5/Experts/SmartRecoveryEA.mq5` → `MQL5\Experts\`
+   - `MQL5/Include/SREA/MLFeatures.mqh` → `MQL5\Include\SREA\` (**จำเป็น** EA ใช้ไฟล์นี้ตอนคอมไพล์)
+   - `MQL5/Scripts/*.mq5` → `MQL5\Scripts\` (ถ้าจะใช้ส่วน ML)
+3. กด **F4** เพื่อเปิด MetaEditor เปิดไฟล์ EA แล้วกด **Compile (F7)** ต้องได้ `0 errors`
 4. กลับไปที่ MT5 คลิกขวาที่ **Expert Advisors** ในหน้าต่าง Navigator แล้วเลือก **Refresh**
 5. เปิดกราฟสัญลักษณ์ที่ต้องการ แล้วลาก **SmartRecoveryEA** ไปวางบนกราฟ
 6. แท็บ **Common**: ติ๊ก **Allow Algo Trading**
@@ -83,9 +107,16 @@ bot-trading-mql5/
 
 ## สถานะโปรเจกต์
 
-- คอมไพล์ใน MetaEditor ผ่านแล้ว (0 errors, 0 warnings)
-- ติดตั้งและรันบนกราฟใน MT5 แล้ว
-- ทดสอบย้อนหลัง (Strategy Tester): **ยังไม่ได้เผยแพร่ผลทดสอบ**
+- EA เวอร์ชัน 1.00 คอมไพล์ใน MetaEditor ผ่านแล้ว (0 errors, 0 warnings) และติดตั้งรันบนกราฟใน MT5 แล้ว
+- EA เวอร์ชัน 1.10 (เพิ่มตัวกรอง ML): ยังไม่ได้คอมไพล์ทดสอบใน MetaEditor
+- ตัวกรอง ML: โค้ด pipeline และชุดทดสอบอัตโนมัติพร้อมแล้ว **ยังไม่ได้เทรนกับข้อมูลราคาจริง จึงยังไม่มีไฟล์โมเดลในรีโป**
+- ทดสอบย้อนหลัง (Strategy Tester): **ยังไม่ได้เผยแพร่ผลทดสอบ** วิธีทดสอบอยู่ใน [docs/backtest-guide.md](docs/backtest-guide.md)
+
+## การทดสอบ
+
+- Unit test ของ pipeline ML: `cd ml && python -m pytest -q` (รันอัตโนมัติใน GitHub Actions)
+- Parity test ระหว่าง Python กับ MQL5: สคริปต์ `MLParityTest.mq5`
+- รายการกรณีทดสอบทั้งหมดและสถานะอยู่ใน [docs/test-plan.md](docs/test-plan.md)
 
 ## การใช้ AI ช่วยพัฒนา
 

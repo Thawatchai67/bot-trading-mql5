@@ -50,3 +50,14 @@ secrets/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# --- ยกเว้น: ไฟล์ที่ต้องเก็บในรีโป ---
+!ml/tests/fixtures/*.csv
+!ml/models/model_parity.csv
+!ml/requirements.txt
+
+# --- Python ---
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv*/

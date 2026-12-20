@@ -4,10 +4,14 @@
 //|  + News / spread / volatility protection                          |
 //+------------------------------------------------------------------+
 #property copyright "SmartRecoveryEA"
-#property version   "1.00"
+#property version   "1.10"
 #property description "เข้าเมื่อเงื่อนไขผ่าน N ข้อ, แก้ไม้หลายขั้น, Trailing Stop ทั้งตะกร้า, หลบข่าวแรง"
 
 #include <Trade\Trade.mqh>
+#include <SREA\MLFeatures.mqh>
+
+// ให้ Strategy Tester คัดลอกไฟล์โมเดลจาก MQL5\Files ไปให้ agent
+#property tester_file "xau_m15_filter.onnx"
 
 enum ENUM_LOT_MODE
   {
@@ -92,6 +96,12 @@ input bool            InpNewsCloseProfit = true;           // ก่อนข่
 input bool            InpNewsCloseAll   = false;           // ก่อนข่าว: ปิดทุกไม้ไม่ว่ากำไร/ขาดทุน
 input string          InpManualNews     = "";              // เวลาข่าวเอง (เวลาเซิร์ฟเวอร์) เช่น 2026.11.07 15:30;2026.11.12 15:30
 
+input group "=== ตัวกรอง Machine Learning (ทดลอง) ==="
+input bool            InpUseMLFilter    = false;           // เปิดตัวกรอง ML (ต้องมีไฟล์โมเดลใน MQL5\Files)
+input string          InpMLModelFile    = "xau_m15_filter.onnx"; // ไฟล์โมเดล ONNX (ใน MQL5\Files)
+input double          InpMLThreshold    = 0.55;            // เข้าเมื่อความน่าจะเป็น >= ค่านี้
+input ENUM_TIMEFRAMES InpMLTF           = PERIOD_M15;      // กรอบเวลาที่โมเดลเทรนมา
+
 input group "=== เวลาเทรด (เวลาเซิร์ฟเวอร์) ==="
 input int             InpStartHour      = 1;               // เริ่มเปิดไม้ใหม่ (ชั่วโมง)
 input int             InpEndHour        = 23;              // หยุดเปิดไม้ใหม่ (ชั่วโมง)
@@ -125,6 +135,9 @@ double   g_dayStartEquity = 0;
 bool     g_dayBlocked = false;
 int      g_lastBuyScore = 0, g_lastSellScore = 0, g_lastEnabled = 0;
 bool     g_calendarWarned = false;
+long     g_onnx = INVALID_HANDLE;
+double   g_lastMLProb = -1.0;
+int      g_mlSkipped = 0;
 
 //+------------------------------------------------------------------+
 int OnInit()
@@ -156,6 +169,9 @@ int OnInit()
    if(AccountInfoInteger(ACCOUNT_MARGIN_MODE) != ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
       Print("คำเตือน: บัญชีไม่ใช่ Hedging — ไม้แก้จะถูกรวมเป็นโพซิชันเดียว (ยังทำงานได้ แต่แนะนำบัญชี Hedging)");
 
+   if(InpUseMLFilter && !InitMLModel())
+      return INIT_FAILED;
+
    g_avgSpread = (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
    EventSetTimer(60);
    LoadNews();
@@ -170,6 +186,7 @@ void OnDeinit(const int reason)
    IndicatorRelease(hRSI);   IndicatorRelease(hATR);
    if(hMACD != INVALID_HANDLE) IndicatorRelease(hMACD);
    if(hHTF  != INVALID_HANDLE) IndicatorRelease(hHTF);
+   if(g_onnx != INVALID_HANDLE) OnnxRelease(g_onnx);
    Comment("");
   }
 
@@ -638,6 +655,25 @@ void CheckEntry(const bool blocked)
       TimeCurrent() - g_lastCloseTime < InpCooldownBars * PeriodSeconds(InpSignalTF))
       return;
 
+   //--- ตัวกรอง ML: ให้โมเดลประเมินสัญญาณก่อนเปิดไม้แรก
+   if(InpUseMLFilter)
+     {
+      double p = MLProbability(sig);
+      g_lastMLProb = p;
+      if(p < 0.0)
+        {
+         Print("ML: คำนวณความน่าจะเป็นไม่ได้ — ข้ามสัญญาณนี้");
+         return;
+        }
+      if(p < InpMLThreshold)
+        {
+         g_mlSkipped++;
+         PrintFormat("ML: ข้ามสัญญาณ %s (p=%.3f < %.2f)", sig == 1 ? "BUY" : "SELL", p, InpMLThreshold);
+         return;
+        }
+      PrintFormat("ML: ผ่าน %s (p=%.3f)", sig == 1 ? "BUY" : "SELL", p);
+     }
+
    double sl = 0;
    if(!InpUseRecovery && InpSLPoints > 0)
      {
@@ -731,6 +767,57 @@ void ManageBasket(const BasketInfo &b, const int newsState)
    ApplySLTP(b, sl, tp);
   }
 
+//==================== ML FILTER ====================
+bool InitMLModel()
+  {
+   g_onnx = OnnxCreate(InpMLModelFile, ONNX_DEFAULT);
+   if(g_onnx == INVALID_HANDLE)
+     {
+      Print("ML: โหลดโมเดลไม่ได้ (MQL5\\Files\\", InpMLModelFile, ") error=", GetLastError());
+      return false;
+     }
+   const ulong in_shape[]  = {1, SREA_ML_FEATURES};
+   const ulong out_shape[] = {1, 2};
+   if(!OnnxSetInputShape(g_onnx, 0, in_shape) || !OnnxSetOutputShape(g_onnx, 0, out_shape))
+     {
+      Print("ML: ตั้ง shape ของโมเดลไม่ได้ error=", GetLastError());
+      OnnxRelease(g_onnx);
+      g_onnx = INVALID_HANDLE;
+      return false;
+     }
+   if(InpMLTF != InpSignalTF)
+      Print("ML: คำเตือน — InpMLTF ไม่ตรงกับ InpSignalTF (โมเดลใช้แท่งของ InpMLTF)");
+   Print("ML: โหลดโมเดลแล้ว ", InpMLModelFile, " threshold=", DoubleToString(InpMLThreshold, 2));
+   return true;
+  }
+
+// ความน่าจะเป็นที่สัญญาณทิศ dir จะแตะเป้าก่อนจุดตัดขาดทุน (-1 = คำนวณไม่ได้)
+double MLProbability(const int dir)
+  {
+   if(g_onnx == INVALID_HANDLE) return -1.0;
+   MqlRates r[];
+   ArraySetAsSeries(r, false);
+   if(CopyRates(_Symbol, InpMLTF, 1, SREA_ML_WINDOW, r) != SREA_ML_WINDOW) return -1.0;
+
+   double o[], h[], l[], c[], f[];
+   ArrayResize(o, SREA_ML_WINDOW); ArrayResize(h, SREA_ML_WINDOW);
+   ArrayResize(l, SREA_ML_WINDOW); ArrayResize(c, SREA_ML_WINDOW);
+   for(int i = 0; i < SREA_ML_WINDOW; i++)
+     { o[i] = r[i].open; h[i] = r[i].high; l[i] = r[i].low; c[i] = r[i].close; }
+   if(!SreaComputeFeatures(o, h, l, c, SREA_ML_WINDOW, (long)r[SREA_ML_WINDOW - 1].time, dir, f))
+      return -1.0;
+
+   matrixf x(1, SREA_ML_FEATURES);
+   for(int k = 0; k < SREA_ML_FEATURES; k++) x[0][k] = (float)f[k];
+   matrixf y(1, 2);
+   if(!OnnxRun(g_onnx, ONNX_NO_CONVERSION, x, y))
+     {
+      Print("ML: OnnxRun error=", GetLastError());
+      return -1.0;
+     }
+   return (double)y[0][1];
+  }
+
 //==================== PANEL ====================
 void DrawPanel(const BasketInfo &b, const int newsState, const string newsInfo,
                const bool spreadOK, const bool spike, const bool timeOK)
@@ -761,6 +848,9 @@ void DrawPanel(const BasketInfo &b, const int newsState, const string newsInfo,
         " (เฉลี่ย " + DoubleToString(g_avgSpread, 1) + ")\n";
    if(newsInfo != "") s += "ข่าว: " + newsInfo + "\n";
    s += "ข่าวถัดไป: " + NextNewsText() + "\n";
+   if(InpUseMLFilter)
+      s += "ML: p ล่าสุด " + (g_lastMLProb < 0 ? "-" : DoubleToString(g_lastMLProb, 3)) +
+           "  (เกณฑ์ " + DoubleToString(InpMLThreshold, 2) + ", ข้ามแล้ว " + IntegerToString(g_mlSkipped) + ")\n";
    Comment(s);
   }
 //+------------------------------------------------------------------+
