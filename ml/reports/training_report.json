@@ -1,0 +1,75 @@
+{
+  "symbol": "XAUUSDc",
+  "timeframe": "M15",
+  "source_csv": "history_XAUUSDc_M15.csv",
+  "bars_in_csv": 100000,
+  "data_from": "2022-09-06 11:15",
+  "data_to": "2026-12-21 07:00",
+  "train_from": "2022-09-09 17:00",
+  "train_to": "2026-02-16 13:15",
+  "holdout_from": "2026-02-16 17:30",
+  "holdout_to": "2026-12-21 03:00",
+  "train_rows": 159464,
+  "holdout_rows": 39874,
+  "window_bars": 300,
+  "n_features": 11,
+  "label": {
+    "type": "triple_barrier",
+    "horizon_bars": 16,
+    "k_atr": 1.0
+  },
+  "walk_forward_cv": {
+    "logistic_regression": {
+      "fold_auc": [
+        0.5329799267844842,
+        0.5118496998802516,
+        0.5278304806013173,
+        0.5097407926950296,
+        0.5074632706877257
+      ],
+      "mean_auc": 0.5179728341297617
+    },
+    "gradient_boosting": {
+      "fold_auc": [
+        0.5300214218625072,
+        0.5009996236871038,
+        0.5377117440257319,
+        0.5087804620986487,
+        0.5151734406906983
+      ],
+      "mean_auc": 0.5185373384729379
+    }
+  },
+  "selected_model": "gradient_boosting",
+  "holdout": {
+    "base_hit_rate": 0.4883131865375934,
+    "auc": 0.5139385906871612,
+    "thresholds": [
+      {
+        "threshold": 0.5,
+        "rows_passing": 7760,
+        "pass_rate": 0.19461303104780056,
+        "hit_rate_passing": 0.5128865979381443
+      },
+      {
+        "threshold": 0.55,
+        "rows_passing": 83,
+        "pass_rate": 0.0020815569042483824,
+        "hit_rate_passing": 0.5301204819277109
+      },
+      {
+        "threshold": 0.6,
+        "rows_passing": 9,
+        "pass_rate": 0.00022571098961729448,
+        "hit_rate_passing": 0.6666666666666666
+      },
+      {
+        "threshold": 0.65,
+        "rows_passing": 3,
+        "pass_rate": 7.523699653909816e-05,
+        "hit_rate_passing": 0.3333333333333333
+      }
+    ]
+  },
+  "onnx_vs_sklearn_max_abs_diff": 7.126491091691278e-08
+}
